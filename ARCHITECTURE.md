@@ -17,6 +17,11 @@
 
 Ключевой архитектурный принцип — **разделение ядра и интерфейса через главную шину событий и состояний (Main Event & State Bus)**.
 
+### Технологический стек
+* **Ядро (`core/`):** Python 3 (асинхронная шина событий `MainBus`, модули обработки и IPC-мост поверх `stdin`/`stdout`).
+* **Фронтенд (`frontend/`):** Electron (`BrowserWindow` в режиме оверлея/HUD с `alwaysOnTop`, `setContentProtection(true)` и изоляцией контекста через `preload.js`).
+* **Межпроцессное взаимодействие (IPC):** двусторонний протокол **JSON-Lines** через стандартные потоки (`stdin`/`stdout`) дочернего процесса Python, запускаемого главным процессом Electron (`python3 -u -m core.main`).
+
 ---
 
 ## 2. Главная шина событий и состояний (Main Event & State Bus)
@@ -39,6 +44,20 @@
 * `ai.hint_update` — новая или обновлённая подсказка, план ответа, пошаговое решение задачи или предупреждение (неоднозначный вопрос, нечитаемый экран, нехватка данных профиля).
 * `telemetry.metrics` — статус подключения к модели/STT, задержка (latency), расход токенов (запрос/сессия), остаток токенов/контекста.
 * `storage.history_event` — события сохранения вопросов, подсказок и отмеченных тем (если включена запись истории).
+
+### Реализация шины и IPC-моста в Python
+* [`core/bus.py`](./core/bus.py) — класс `MainBus`: асинхронная публикация событий (`publish`), подписка на конкретные каналы или wildcard `*` (`subscribe`), хранение последнего состояния каждого канала (`get_state`, `get_snapshot`).
+* [`core/channels.py`](./core/channels.py) — класс `Channels` со стандартными константами каналов.
+* [`core/bridge.py`](./core/bridge.py) — класс `StdioBridge`: транслирует события шины в `stdout` и принимает команды из `stdin` в формате JSON-Lines:
+  * **Electron → Python:**
+    * `{"type": "publish", "channel": "<channel>", "payload": {...}}` — публикация события/команды в шину;
+    * `{"type": "get_snapshot"}` — запрос актуального снимка состояний всех каналов;
+    * `{"type": "ping"}` — проверка доступности ядра (`{"type": "pong"}`).
+  * **Python → Electron:**
+    * `{"type": "ready", "state": {...}}` — сигнал готовности ядра и начальный снимок состояний;
+    * `{"type": "event", "channel": "<channel>", "payload": {...}, "timestamp": ...}` — трансляция события шины;
+    * `{"type": "snapshot", "state": {...}}` — ответ на `get_snapshot`.
+* [`core/main.py`](./core/main.py) — точка входа Python-ядра (`python3 -m core.main`), инициализирует базовые состояния и запускает `StdioBridge`.
 
 ---
 
@@ -103,11 +122,19 @@
 
 ---
 
-## 4. Предварительная структура интерфейса (UI Layer — не финальный вариант)
+## 4. Предварительная структура интерфейса (UI Layer — Electron)
 
-> Интерфейс рассматривается как сменный слой поверх главной шины. Текущая рабочая концепция — **набор полупрозрачных плавающих окон (overlay / HUD)**, располагаемых поверх других программ.
+> Интерфейс реализован на **Electron** как сменный слой поверх главной шины. Главный процесс Electron запускает Python-ядро и проксирует события шины в окно рендера через `contextBridge`.
 
-### 4.1. Окна во время активного собеседования
+### 4.1. Реализация окна и IPC в Electron
+* [`frontend/main.js`](./frontend/main.js) — главный процесс Electron:
+  * запускает дочерний процесс `python3 -u -m core.main`;
+  * создаёт окно `BrowserWindow` с включённым `alwaysOnTop`, настраиваемой прозрачностью (`setOpacity`) и `setContentProtection(true)` для исключения окна из видеозахвата экрана;
+  * маршрутизирует JSON-Lines между `stdin`/`stdout` Python-процесса и `ipcMain`/`webContents`.
+* [`frontend/preload.js`](./frontend/preload.js) — безопасный мост `window.electronBus` (`publish`, `getSnapshot`, `onEvent`, `onSnapshot`, `setAlwaysOnTop`, `setOpacity`) с `contextIsolation: true` и `nodeIntegration: false`.
+* [`frontend/renderer/`](./frontend/renderer/) (`index.html`, `styles.css`, `app.js`) — базовое HUD-окно с панелью управления агентом и телеметрией, управлением медиапотоками/прозрачностью, блоком транскрипта и блоком подсказок.
+
+### 4.2. Окна во время активного собеседования
 1. **Верхняя панель управления циклом агента и статуса (`Agent & Status Bar`)**
    * Располагается в верхней части экрана.
    * Элементы управления циклом агента: старт / пауза / сброс текущего шага / режим работы.
@@ -143,3 +170,37 @@
 6. `Telemetry & Quota Tracker` фиксирует подключение, задержку, расход и остаток токенов, обновляя `telemetry.metrics`.
 7. `AI Core` публикует результат в `ai.hint_update`, а подписанные окна UI отображают подсказку и метрики пользователю.
 8. При включённом сохранении истории вопросы и подсказки фиксируются в `Profile & Storage` для последующего разбора.
+
+---
+
+## 6. Структура проекта и запуск
+
+```text
+.
+├── core/                  # Python-ядро
+│   ├── __init__.py
+│   ├── bus.py             # MainBus и BusEvent
+│   ├── channels.py        # Константы каналов шины
+│   ├── bridge.py          # StdioBridge (JSON-Lines IPC)
+│   └── main.py            # Точка входа ядра (python3 -m core.main)
+├── frontend/              # Electron-фронтенд
+│   ├── package.json
+│   ├── main.js            # Главный процесс Electron и спавн Python-ядра
+│   ├── preload.js         # contextBridge API (window.electronBus)
+│   └── renderer/          # UI окна HUD (index.html, styles.css, app.js)
+├── tests/                 # Тесты Python-ядра
+│   └── test_bus.py
+└── ARCHITECTURE.md
+```
+
+### Проверка и запуск
+* **Тесты Python-шины и IPC-моста:**
+  ```bash
+  python3 -m unittest discover -s tests -v
+  ```
+* **Установка и запуск Electron-окна:**
+  ```bash
+  cd frontend
+  npm install
+  npm start
+  ```
