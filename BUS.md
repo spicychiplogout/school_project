@@ -12,7 +12,7 @@
 - `stt.transcript_update` — распознанная речь;
 - `context.updated` — объединённый контекст;
 - `agent.control` — команды для агента;
-- `agent.state` — состояние агента (`idle`, `listening`, `generating`, `paused`, `error`);
+- `agent.state` — состояние агента;
 - `ai.hint_update` — подсказки ИИ;
 - `telemetry.metrics` — телеметрия;
 - `storage.history_event` — события истории;
@@ -179,16 +179,6 @@ bus.getSnapshot().then(applySnapshot);
 ```
 
 Renderer сопоставляет каналы с элементами интерфейса: `agent.state` обновляет статус агента, `media.status` — медиа-кнопки, `telemetry.metrics` — телеметрия, `stt.transcript_update` — текст речи, а `ai.hint_update` — подсказку.
-
-## Управление AI Core
-
-AI Core подписывается на `context.updated`. В режиме `auto` обновление контекста запускает анализ автоматически; в режиме `manual` отправьте команду:
-
-```json
-{"type":"publish","channel":"agent.control","payload":{"action":"analyze"}}
-```
-
-Для внешнего провайдера задайте `AI_API_URL`, `AI_API_KEY` и `AI_MODEL` в окружении Python-процесса. Поддерживается формат OpenAI Chat Completions; ключ хранится только в процессе ядра и не передаётся через шину. По завершении обновляются `ai.hint_update`, `agent.state` и `telemetry.metrics`. При `pause` или `reset` обработка шага прекращается, а поздний ответ игнорируется; уже отправленный HTTP-запрос может завершиться в фоне. Ошибки конфигурации или API публикуются в состоянии агента и подсказке.
 
 ## Полный цикл команды
 
