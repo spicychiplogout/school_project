@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-from core.ai import AICore, ChatCompletionsProvider
 from core.bridge import StdioBridge
 from core.bus import BusEvent, MainBus
 from core.channels import Channels
@@ -56,12 +55,8 @@ async def run_core() -> None:
     bus = MainBus()
     await seed_initial_state(bus)
     register_basic_handlers(bus)
-    ai_core = AICore(bus, ChatCompletionsProvider.from_environment())
     bridge = StdioBridge(bus)
-    try:
-        await bridge.run_stream()
-    finally:
-        await ai_core.close()
+    await bridge.run_stream()
 
 
 def main() -> None:
