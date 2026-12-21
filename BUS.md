@@ -70,30 +70,25 @@ bus.publish_nowait(Channels.TELEMETRY_METRICS, payload)
 
 ## Обработка команды агента
 
-В [`core/main.py`](core/main.py) подписчик канала `agent.control` читает текущее состояние `agent.state`, применяет команду и публикует новое состояние:
+В [`core/modules/agent_controller.py`](core/modules/agent_controller.py) контроллер `AgentLoopController` (подключаемый через `CoreRuntime` в [`core/main.py`](core/main.py)) подписывается на `agent.control` и `context.updated`, управляет режимами `auto`/`manual`, отменой активного шага (`cancel`/`reset`/`pause`) и запуском анализа в `AICore`:
 
 ```python
-async def on_agent_control(event: BusEvent) -> None:
-    action = event.payload.get("action")
-    current = bus.get_state(Channels.AGENT_STATE) or {
-        "status": "idle",
-        "mode": "manual",
-    }
-
-    if action == "start":
-        current["status"] = "listening"
-    elif action == "pause":
-        current["status"] = "paused"
-    elif action == "reset":
-        current["status"] = "idle"
-    elif action == "set_mode":
-        if event.payload.get("mode") in ("auto", "manual"):
-            current["mode"] = event.payload["mode"]
-
-    await bus.publish(Channels.AGENT_STATE, current)
+# Поддерживаемые команды в agent.control:
+# {"action": "start"}
+# {"action": "pause"}
+# {"action": "reset"}
+# {"action": "cancel"}
+# {"action": "set_mode", "mode": "auto" | "manual"}
+# {"action": "run_step"}  # или "trigger"
 ```
 
-Модуль ядра не обращается напрямую к UI: он публикует и читает данные через шину.
+Модуль ядра не обращается напрямую к UI: он публикует и читает данные через шину. Аналогично взаимодействуют остальные модули в [`core/modules/`](core/modules/):
+- `MediaCaptureModule` (`media.status` $\rightarrow$ `media.audio_chunk`, `media.frame`);
+- `STTModule` (`media.audio_chunk` $\rightarrow$ `stt.transcript_update`);
+- `ContextSyncEngine` (`media.frame` + `stt.transcript_update` + `storage.history_event` $\rightarrow$ `context.updated`);
+- `AICore` (анализирует `context` $\rightarrow$ `ai.hint_update`);
+- `TelemetryTracker` (`ai.hint_update` $\rightarrow$ `telemetry.metrics`, при потере связи $\rightarrow$ `agent.control` `pause`);
+- `ProfileStorageModule` (`stt.transcript_update`, `ai.hint_update`, `storage.history_event` $\rightarrow$ профиль и опциональная история).
 
 ## Обмен с Electron
 
